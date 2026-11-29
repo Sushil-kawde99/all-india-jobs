@@ -143,7 +143,7 @@
                     {% if job.is_expired %}
                         <button type="button" class="apply-expired-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 transition-colors cursor-not-allowed" data-title="{{ job.title }}" data-lastdate="{{ job.last_date }}">Closed</button>
                     {% else %}
-                        <a href="{{ job.apply_url }}" target="_blank" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-teal text-white hover:bg-teal-hover transition-colors">Apply</a>
+                        <a href="{{ job.apply_url }}" target="_blank" data-track-apply="{{ job.id }}" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-teal text-white hover:bg-teal-hover transition-colors">Apply</a>
                     {% endif %}
                 </div>
             </div>

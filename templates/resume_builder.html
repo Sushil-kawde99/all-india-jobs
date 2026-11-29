@@ -282,6 +282,7 @@
 
     document.getElementById('btn-print')?.addEventListener('click', () => {
         syncPreview();
+        if (window.jdTrackEvent) window.jdTrackEvent('resume_download');
         const prevTitle = document.title;
         const candidateName = getVal('r-name');
         if (candidateName) document.title = `${candidateName} - Resume`;

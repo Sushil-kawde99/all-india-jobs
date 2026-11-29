@@ -36,6 +36,9 @@
             </a>
             <nav class="hidden lg:flex items-center gap-1.5 text-xs font-semibold">
                 <a href="/admin" class="px-3 py-1.5 rounded-lg {% if active_tab in ('all', 'active') %}bg-teal text-white{% else %}text-slate-300 hover:text-white{% endif %}">Overview</a>
+                <a href="/admin?tab=analytics" class="px-3 py-1.5 rounded-lg {% if active_tab == 'analytics' %}bg-blue-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">
+                    📊 Analytics
+                </a>
                 <a href="/admin?tab=expired" class="px-3 py-1.5 rounded-lg {% if active_tab == 'expired' %}bg-amber-500 text-white{% else %}text-slate-300 hover:text-white{% endif %}">
                     ⏳ Expired ({{ stats.expiredGraceJobs + stats.purgeReadyJobs }})
                 </a>
@@ -160,11 +163,28 @@
             {% endif %}
         </div>
 
+        <!-- Live Traffic Quick Strip -->
+        <div class="mb-6 bg-white rounded-2xl border border-blue-200 bg-gradient-to-r from-white via-blue-50/40 to-teal-50/30 px-5 py-3.5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-5 text-xs">
+                <span class="font-extrabold text-navy flex items-center gap-1.5">📊 Site Analytics ({{ analytics_days }}d):</span>
+                <span class="text-slate-600">Views: <strong class="text-navy text-sm">{{ analytics.summary.total_views }}</strong> <span class="text-emerald-600 font-bold">({{ analytics.summary.today_views }} today)</span></span>
+                <span class="text-slate-600">Unique Visitors: <strong class="text-navy text-sm">{{ analytics.summary.unique_visitors }}</strong></span>
+                <span class="text-slate-600">Apply Clicks: <strong class="text-teal text-sm">{{ analytics.summary.apply_clicks }}</strong></span>
+                <span class="text-slate-600">Resumes Downloaded: <strong class="text-indigo-700 text-sm">{{ analytics.summary.resume_downloads }}</strong></span>
+            </div>
+            <a href="/admin?tab=analytics&amp;days={{ analytics_days }}" class="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shrink-0 text-center shadow-sm">
+                View Full Analytics Report &rarr;
+            </a>
+        </div>
+
         <!-- Tabs Navigation -->
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div class="flex flex-wrap items-center gap-2">
                 <a href="/admin?tab=all" class="px-4 py-2 rounded-xl text-xs font-bold transition-all {% if active_tab == 'all' %}bg-navy text-white shadow-sm{% else %}bg-white text-slate-600 border border-slate-200 hover:bg-slate-50{% endif %}">
                     Jobs List ({{ stats.totalJobs }})
+                </a>
+                <a href="/admin?tab=analytics" class="px-4 py-2 rounded-xl text-xs font-bold transition-all {% if active_tab == 'analytics' %}bg-blue-600 text-white shadow-sm{% else %}bg-white text-blue-800 border border-blue-200 hover:bg-blue-50{% endif %}">
+                    📊 Analytics Report
                 </a>
                 <a href="/admin?tab=active" class="px-4 py-2 rounded-xl text-xs font-bold transition-all {% if active_tab == 'active' %}bg-emerald-600 text-white shadow-sm{% else %}bg-white text-slate-600 border border-slate-200 hover:bg-slate-50{% endif %}">
                     🟢 Active Open ({{ stats.activeJobs }})
@@ -405,6 +425,192 @@
             <div class="p-12 text-center text-slate-500 text-xs">
                 <p class="font-bold text-sm text-navy mb-1">No Archived Jobs Yet</p>
                 <p>When vacancies pass {{ grace_days }} days after their last date, they will be safely backed up here and cleared from Turso Cloud.</p>
+            </div>
+            {% endif %}
+        </div>
+
+        {% elif active_tab == 'analytics' %}
+        <!-- FULL ANALYTICS REPORT WORKSPACE -->
+        <div class="space-y-6">
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 class="font-bold text-base text-navy flex items-center gap-2">📊 Portal Traffic &amp; Conversion Analytics</h2>
+                    <p class="text-xs text-slate-500">Uptime bots व क्रॉलर्स वगळून खऱ्या युझर्सचे Page Views, Apply Clicks, Devices आणि Sources ट्रॅक होतात.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
+                    <a href="/admin?tab=analytics&amp;days=1" class="px-3 py-1.5 rounded-xl {% if analytics_days == 1 %}bg-blue-600 text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">Today</a>
+                    <a href="/admin?tab=analytics&amp;days=7" class="px-3 py-1.5 rounded-xl {% if analytics_days == 7 %}bg-blue-600 text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">Last 7 Days</a>
+                    <a href="/admin?tab=analytics&amp;days=30" class="px-3 py-1.5 rounded-xl {% if analytics_days == 30 %}bg-blue-600 text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">Last 30 Days</a>
+                    <a href="/admin/analytics/export-csv?days={{ analytics_days }}" class="px-3.5 py-1.5 rounded-xl bg-teal hover:bg-teal-hover text-white shadow-sm">⬇️ Download CSV Report</a>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span class="text-xs text-slate-500 font-semibold block">Total Page Views ({{ analytics_days }}d)</span>
+                    <span class="text-3xl font-extrabold text-navy mt-1 block">{{ analytics.summary.total_views }}</span>
+                    <span class="text-xs text-emerald-600 font-bold mt-1 block">{{ analytics.summary.today_views }} views today</span>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span class="text-xs text-slate-500 font-semibold block">Unique Visitors</span>
+                    <span class="text-3xl font-extrabold text-blue-600 mt-1 block">{{ analytics.summary.unique_visitors }}</span>
+                    <span class="text-xs text-slate-500 mt-1 block">{{ analytics.summary.today_visitors }} unique today</span>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span class="text-xs text-slate-500 font-semibold block">Official Apply Clicks</span>
+                    <span class="text-3xl font-extrabold text-teal mt-1 block">{{ analytics.summary.apply_clicks }}</span>
+                    <span class="text-xs text-teal-800 font-bold mt-1 block">{{ analytics.summary.ctr_pct }}% Conversion CTR</span>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                    <span class="text-xs text-slate-500 font-semibold block">Resume PDF Downloads</span>
+                    <span class="text-3xl font-extrabold text-indigo-600 mt-1 block">{{ analytics.summary.resume_downloads }}</span>
+                    <span class="text-xs text-slate-500 mt-1 block">ATS Builder Prints</span>
+                </div>
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm col-span-2 md:col-span-1">
+                    <span class="text-xs text-slate-500 font-semibold block">Device Split</span>
+                    <span class="text-2xl font-extrabold text-purple-700 mt-1 block">{{ analytics.summary.mobile_pct }}% Mobile</span>
+                    <span class="text-xs text-slate-500 mt-1 block">{{ analytics.summary.desktop_pct }}% Desktop Users</span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                    <div class="flex items-center justify-between mb-4">
+                        <h3 class="font-bold text-sm text-navy">Daily Traffic Trend ({{ analytics_days }} Days)</h3>
+                        <span class="text-[11px] text-slate-500 font-semibold">Views &bull; Visitors &bull; Apply Clicks</span>
+                    </div>
+                    <div class="flex items-end gap-2 h-44 pt-4 pb-2 overflow-x-auto border-b border-slate-100">
+                        {% for d in analytics.daily_series %}
+                        <div class="flex-1 min-w-[26px] flex flex-col items-center gap-1 h-full justify-end" title="{{ d.day }}: {{ d.page_views }} views, {{ d.unique_visitors }} visitors, {{ d.apply_clicks }} apply clicks">
+                            <span class="text-[10px] font-bold text-slate-600">{{ d.page_views }}</span>
+                            <div class="w-full max-w-[32px] rounded-t-lg bg-gradient-to-t from-blue-600 to-teal transition-all" style="height: {{ d.bar_pct }}%;"></div>
+                            <span class="text-[9px] font-semibold text-slate-500 whitespace-nowrap">{{ d.label }}</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                    <h3 class="font-bold text-sm text-navy">Traffic Sources &amp; Devices</h3>
+                    <div class="space-y-2.5 text-xs">
+                        <div>
+                            <div class="flex justify-between mb-1"><span class="font-semibold text-slate-700">🔍 Google / Search</span><span class="font-bold text-navy">{{ analytics.referrers.google }} ({{ analytics.referrers.google_pct }}%)</span></div>
+                            <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-blue-600 rounded-full" style="width: {{ analytics.referrers.google_pct }}%"></div></div>
+                        </div>
+                        <div>
+                            <div class="flex justify-between mb-1"><span class="font-semibold text-slate-700">🔗 Direct / Bookmarks</span><span class="font-bold text-navy">{{ analytics.referrers.direct }} ({{ analytics.referrers.direct_pct }}%)</span></div>
+                            <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-teal rounded-full" style="width: {{ analytics.referrers.direct_pct }}%"></div></div>
+                        </div>
+                        <div>
+                            <div class="flex justify-between mb-1"><span class="font-semibold text-slate-700">📱 Instagram / Social</span><span class="font-bold text-navy">{{ analytics.referrers.social }} ({{ analytics.referrers.social_pct }}%)</span></div>
+                            <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-pink-500 rounded-full" style="width: {{ analytics.referrers.social_pct }}%"></div></div>
+                        </div>
+                        <div>
+                            <div class="flex justify-between mb-1"><span class="font-semibold text-slate-700">🌐 Other Sites</span><span class="font-bold text-navy">{{ analytics.referrers.other }} ({{ analytics.referrers.other_pct }}%)</span></div>
+                            <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-full bg-amber-500 rounded-full" style="width: {{ analytics.referrers.other_pct }}%"></div></div>
+                        </div>
+                    </div>
+                    <div class="pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-center text-xs">
+                        <div class="p-2.5 rounded-xl bg-purple-50 border border-purple-100">
+                            <span class="block text-purple-800 font-bold">📱 Mobile</span>
+                            <span class="text-base font-extrabold text-navy">{{ analytics.summary.mobile_views }}</span>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <span class="block text-slate-700 font-bold">💻 Desktop</span>
+                            <span class="text-base font-extrabold text-navy">{{ analytics.summary.desktop_views }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="p-4 border-b border-slate-200 flex items-center justify-between">
+                    <h3 class="font-bold text-sm text-navy">🏆 Most Popular Vacancies (Views &amp; Official Apply Clicks)</h3>
+                    <span class="text-xs text-slate-500">Top {{ analytics.top_jobs | length }} Tracked Jobs</span>
+                </div>
+                {% if analytics.top_jobs %}
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse text-xs">
+                        <thead>
+                            <tr class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold">
+                                <th class="py-3 px-4">Vacancy &amp; Company</th>
+                                <th class="py-3 px-4">Category</th>
+                                <th class="py-3 px-4">Detail Views</th>
+                                <th class="py-3 px-4">Apply Clicks</th>
+                                <th class="py-3 px-4">Apply Rate</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            {% for tj in analytics.top_jobs %}
+                            <tr class="hover:bg-slate-50">
+                                <td class="py-3 px-4">
+                                    <a href="/jobs/{{ tj.slug }}" target="_blank" class="font-bold text-navy hover:text-teal block">{{ tj.title }}</a>
+                                    <span class="text-slate-500">{{ tj.company }}</span>
+                                </td>
+                                <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-slate-100 font-medium">{{ tj.category }}</span></td>
+                                <td class="py-3 px-4 font-bold text-navy">{{ tj.detail_views }}</td>
+                                <td class="py-3 px-4 font-extrabold text-teal">{{ tj.apply_clicks }}</td>
+                                <td class="py-3 px-4"><span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">{{ tj.ctr_pct }}%</span></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="p-8 text-center text-xs text-slate-500">
+                    युझर्स जसे नोकरीचे पेज उघडतील किंवा Apply वर क्लिक करतील, तशी आकडेवारी इथे लगेच दिसेल!
+                </div>
+                {% endif %}
+            </div>
+
+            {% if is_super_admin %}
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-200">
+                        <h3 class="font-bold text-sm text-navy">📄 Top Viewed Website Pages</h3>
+                    </div>
+                    {% if analytics.top_pages %}
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead>
+                                <tr class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold">
+                                    <th class="py-2.5 px-4">Page</th>
+                                    <th class="py-2.5 px-4">Views</th>
+                                    <th class="py-2.5 px-4">Last Viewed</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                {% for tp in analytics.top_pages %}
+                                <tr class="hover:bg-slate-50">
+                                    <td class="py-2.5 px-4">
+                                        <span class="font-bold text-navy block truncate max-w-[260px]">{{ tp.label }}</span>
+                                        <span class="text-[10px] text-slate-400">{{ tp.path }}</span>
+                                    </td>
+                                    <td class="py-2.5 px-4 font-extrabold text-blue-600">{{ tp.views }}</td>
+                                    <td class="py-2.5 px-4 text-slate-500">{{ tp.last_viewed_at or '-' }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="p-6 text-center text-xs text-slate-500">No page views recorded yet.</div>
+                    {% endif %}
+                </div>
+
+                <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-3">
+                    <h3 class="font-bold text-sm text-navy">🌐 Google Analytics 4 (Optional Cloud Reports)</h3>
+                    {% if ga_measurement_id %}
+                    <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+                        <strong>✅ Google Analytics Active:</strong> Tag <code class="font-mono font-bold">{{ ga_measurement_id }}</code> सर्व पब्लिक पेजवर जोडलेला आहे! शहर/देशानुसार Live रिपोर्टसाठी analytics.google.com पहा.
+                    </div>
+                    {% else %}
+                    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1.5">
+                        <p><strong>Built-in Analytics आधीच चालू आहे!</strong> (वरील सर्व रिपोर्ट्स थेट Turso Cloud DB मधून येत आहेत.)</p>
+                        <p class="text-slate-500">जर तुला यासोबत Google चे Live City/Map Analytics सुद्धा जोडायचे असतील, तर फक्त Google Analytics वर फ्री Property बनवून मिळालेला <code class="font-mono bg-slate-200 px-1 rounded">G-XXXXXXXXXX</code> आयडी Render किंवा <code class="font-mono bg-slate-200 px-1 rounded">.env</code> मध्ये <code class="font-mono bg-slate-200 px-1 rounded">GA_MEASUREMENT_ID</code> नावाने सेव्ह कर — कोड आपोआप चालू होईल!</p>
+                    </div>
+                    {% endif %}
+                </div>
             </div>
             {% endif %}
         </div>

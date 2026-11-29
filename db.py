@@ -7,7 +7,9 @@ import re
 import csv
 import io
 import math
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
+import hashlib
+from urllib.parse import urlparse
 from typing import Dict, Any, List, Optional, Tuple
 import libsql_client
 from config import TURSO_DATABASE_URL, TURSO_AUTH_TOKEN, ADMIN_USERNAME, ADMIN_CONTACT_NAME, ADMIN_CONTACT_PHONE
@@ -406,6 +408,44 @@ def init_local_db():
         value TEXT NOT NULL
     )
     """)
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS analytics_daily (
+        day TEXT PRIMARY KEY,
+        page_views INTEGER NOT NULL DEFAULT 0,
+        unique_visitors INTEGER NOT NULL DEFAULT 0,
+        apply_clicks INTEGER NOT NULL DEFAULT 0,
+        resume_downloads INTEGER NOT NULL DEFAULT 0,
+        mobile_views INTEGER NOT NULL DEFAULT 0,
+        desktop_views INTEGER NOT NULL DEFAULT 0,
+        google_views INTEGER NOT NULL DEFAULT 0,
+        social_views INTEGER NOT NULL DEFAULT 0,
+        direct_views INTEGER NOT NULL DEFAULT 0,
+        other_views INTEGER NOT NULL DEFAULT 0
+    )
+    """)
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS analytics_visitors (
+        day TEXT NOT NULL,
+        visitor_hash TEXT NOT NULL,
+        PRIMARY KEY (day, visitor_hash)
+    )
+    """)
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS analytics_page_stats (
+        path TEXT PRIMARY KEY,
+        label TEXT NOT NULL DEFAULT '',
+        views INTEGER NOT NULL DEFAULT 0,
+        last_viewed_at TEXT
+    )
+    """)
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS analytics_job_stats (
+        job_id INTEGER PRIMARY KEY,
+        detail_views INTEGER NOT NULL DEFAULT 0,
+        apply_clicks INTEGER NOT NULL DEFAULT 0,
+        last_event_at TEXT
+    )
+    """)
     conn.commit()
 
     # Seed if empty
@@ -458,7 +498,49 @@ def get_turso_client():
     return None
 
 _SEEDED_ONCE = False
+_ANALYTICS_READY = False
 _TURSO_STATUS_CACHE: Dict[str, Any] = {"ok": None, "ts": 0.0}
+
+_ANALYTICS_DDL_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS analytics_daily (
+        day TEXT PRIMARY KEY,
+        page_views INTEGER NOT NULL DEFAULT 0,
+        unique_visitors INTEGER NOT NULL DEFAULT 0,
+        apply_clicks INTEGER NOT NULL DEFAULT 0,
+        resume_downloads INTEGER NOT NULL DEFAULT 0,
+        mobile_views INTEGER NOT NULL DEFAULT 0,
+        desktop_views INTEGER NOT NULL DEFAULT 0,
+        google_views INTEGER NOT NULL DEFAULT 0,
+        social_views INTEGER NOT NULL DEFAULT 0,
+        direct_views INTEGER NOT NULL DEFAULT 0,
+        other_views INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_visitors (
+        day TEXT NOT NULL,
+        visitor_hash TEXT NOT NULL,
+        PRIMARY KEY (day, visitor_hash)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_page_stats (
+        path TEXT PRIMARY KEY,
+        label TEXT NOT NULL DEFAULT '',
+        views INTEGER NOT NULL DEFAULT 0,
+        last_viewed_at TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analytics_job_stats (
+        job_id INTEGER PRIMARY KEY,
+        detail_views INTEGER NOT NULL DEFAULT 0,
+        apply_clicks INTEGER NOT NULL DEFAULT 0,
+        last_event_at TEXT
+    )
+    """,
+)
 _QUERY_CACHE: Dict[Tuple[str, Tuple[Any, ...]], Tuple[float, List[Dict[str, Any]]]] = {}
 CACHE_TTL_SECONDS = 30.0
 
@@ -497,6 +579,8 @@ def ensure_aux_tables():
             value TEXT NOT NULL
         )
         """)
+        for ddl in _ANALYTICS_DDL_STATEMENTS:
+            client.execute(ddl)
     except Exception as e:
         print(f"Aux tables init note: {e}")
 
@@ -1141,5 +1225,331 @@ def archive_all_and_clear_jobs() -> int:
     execute_mutation("DELETE FROM jobs")
     execute_mutation("DELETE FROM job_owners")
     return count
+
+
+# ==========================================
+# BUILT-IN PORTAL ANALYTICS (TURSO + LOCAL)
+# ==========================================
+
+def _analytics_query(sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
+    """Run an analytics SELECT directly without altering job query cache."""
+    client = get_turso_client()
+    if client:
+        try:
+            res = client.execute(sql, list(params))
+            cols = res.columns
+            return [dict(zip(cols, r)) for r in res.rows]
+        except Exception as exc:
+            print(f"Analytics query fallback: {exc}")
+    conn = sqlite3.connect(LOCAL_DB_PATH)
+    conn.row_factory = sqlite3.Row
+    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    conn.close()
+    return rows
+
+
+def _analytics_exec(sql: str, params: tuple = ()) -> None:
+    """Run a lightweight analytics write without clearing public job caches."""
+    client = get_turso_client()
+    if client:
+        try:
+            client.execute(sql, list(params))
+            return
+        except Exception as exc:
+            print(f"Analytics write fallback: {exc}")
+    conn = sqlite3.connect(LOCAL_DB_PATH)
+    conn.execute(sql, params)
+    conn.commit()
+    conn.close()
+
+
+def ensure_analytics_tables() -> None:
+    global _ANALYTICS_READY
+    if _ANALYTICS_READY:
+        return
+    for ddl in _ANALYTICS_DDL_STATEMENTS:
+        _analytics_exec(ddl)
+    _ANALYTICS_READY = True
+
+
+def build_visitor_hash(client_ip: str, user_agent: str, day_str: str) -> str:
+    raw = f"{day_str}|{client_ip}|{user_agent[:120]}".encode("utf-8", errors="ignore")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def classify_device(user_agent: str) -> str:
+    ua = (user_agent or "").lower()
+    if any(k in ua for k in ("mobile", "android", "iphone", "ipad", "ipod", "opera mini", "iemobile")):
+        return "mobile"
+    return "desktop"
+
+
+def classify_referrer(referer: str, site_host: str = "") -> str:
+    if not referer:
+        return "direct"
+    try:
+        host = (urlparse(referer).netloc or "").lower()
+    except Exception:
+        return "other"
+    if not host or (site_host and site_host.lower().split(":")[0] in host):
+        return "direct"
+    if any(k in host for k in ("google.", "bing.", "duckduckgo.", "yahoo.", "search.")):
+        return "google"
+    if any(k in host for k in ("instagram.", "facebook.", "fb.", "l.instagram", "t.co", "twitter.", "x.com", "linkedin.", "whatsapp", "t.me", "youtube.", "youtu.be")):
+        return "social"
+    return "other"
+
+
+def record_page_view(
+    path: str,
+    label: str,
+    client_ip: str,
+    user_agent: str,
+    referer: str = "",
+    site_host: str = "",
+    job_id: Optional[int] = None,
+) -> None:
+    """Record a public page view, daily unique visitor, device, referrer, and optional job detail view."""
+    try:
+        ensure_analytics_tables()
+        today = datetime.now().date()
+        day_str = today.strftime("%Y-%m-%d")
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        vhash = build_visitor_hash(client_ip, user_agent, day_str)
+        existing = _analytics_query(
+            "SELECT 1 FROM analytics_visitors WHERE day = ? AND visitor_hash = ? LIMIT 1",
+            (day_str, vhash),
+        )
+        new_visitor = 0
+        if not existing:
+            _analytics_exec(
+                "INSERT OR IGNORE INTO analytics_visitors (day, visitor_hash) VALUES (?, ?)",
+                (day_str, vhash),
+            )
+            new_visitor = 1
+            cutoff_day = (today - timedelta(days=45)).strftime("%Y-%m-%d")
+            _analytics_exec("DELETE FROM analytics_visitors WHERE day < ?", (cutoff_day,))
+
+        device = classify_device(user_agent)
+        source = classify_referrer(referer, site_host)
+
+        mob_inc = 1 if device == "mobile" else 0
+        desk_inc = 1 if device == "desktop" else 0
+        g_inc = 1 if source == "google" else 0
+        s_inc = 1 if source == "social" else 0
+        d_inc = 1 if source == "direct" else 0
+        o_inc = 1 if source == "other" else 0
+
+        _analytics_exec("INSERT OR IGNORE INTO analytics_daily (day) VALUES (?)", (day_str,))
+        _analytics_exec(
+            """
+            UPDATE analytics_daily
+            SET page_views = page_views + 1,
+                unique_visitors = unique_visitors + ?,
+                mobile_views = mobile_views + ?,
+                desktop_views = desktop_views + ?,
+                google_views = google_views + ?,
+                social_views = social_views + ?,
+                direct_views = direct_views + ?,
+                other_views = other_views + ?
+            WHERE day = ?
+            """,
+            (new_visitor, mob_inc, desk_inc, g_inc, s_inc, d_inc, o_inc, day_str),
+        )
+
+        clean_path = (path or "/")[:160]
+        clean_label = (label or clean_path)[:120]
+        _analytics_exec(
+            """
+            INSERT INTO analytics_page_stats (path, label, views, last_viewed_at)
+            VALUES (?, ?, 1, ?)
+            ON CONFLICT(path) DO UPDATE SET
+                label = excluded.label,
+                views = analytics_page_stats.views + 1,
+                last_viewed_at = excluded.last_viewed_at
+            """,
+            (clean_path, clean_label, now_str),
+        )
+
+        if job_id and int(job_id) > 0:
+            _analytics_exec(
+                """
+                INSERT INTO analytics_job_stats (job_id, detail_views, apply_clicks, last_event_at)
+                VALUES (?, 1, 0, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    detail_views = analytics_job_stats.detail_views + 1,
+                    last_event_at = excluded.last_event_at
+                """,
+                (int(job_id), now_str),
+            )
+    except Exception as exc:
+        print(f"Analytics page view notice: {exc}")
+
+
+def record_analytics_event(event_type: str, job_id: Optional[int] = None) -> None:
+    """Record conversion actions such as official job Apply clicks or Resume PDF downloads."""
+    try:
+        ensure_analytics_tables()
+        day_str = datetime.now().strftime("%Y-%m-%d")
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        _analytics_exec("INSERT OR IGNORE INTO analytics_daily (day) VALUES (?)", (day_str,))
+
+        if event_type == "apply_click":
+            _analytics_exec(
+                "UPDATE analytics_daily SET apply_clicks = apply_clicks + 1 WHERE day = ?",
+                (day_str,),
+            )
+            if job_id and int(job_id) > 0:
+                _analytics_exec(
+                    """
+                    INSERT INTO analytics_job_stats (job_id, detail_views, apply_clicks, last_event_at)
+                    VALUES (?, 0, 1, ?)
+                    ON CONFLICT(job_id) DO UPDATE SET
+                        apply_clicks = analytics_job_stats.apply_clicks + 1,
+                        last_event_at = excluded.last_event_at
+                    """,
+                    (int(job_id), now_str),
+                )
+        elif event_type == "resume_download":
+            _analytics_exec(
+                "UPDATE analytics_daily SET resume_downloads = resume_downloads + 1 WHERE day = ?",
+                (day_str,),
+            )
+    except Exception as exc:
+        print(f"Analytics event notice: {exc}")
+
+
+def get_analytics_report(admin: Dict[str, Any], days: int = 7) -> Dict[str, Any]:
+    """Build scoped analytics report (Daily charts, Referrers, Devices, Top Pages, Top Jobs)."""
+    ensure_analytics_tables()
+    safe_days = 1 if days <= 1 else (30 if days >= 30 else 7)
+    today = datetime.now().date()
+    today_str = today.strftime("%Y-%m-%d")
+    start_day = (today - timedelta(days=safe_days - 1)).strftime("%Y-%m-%d")
+
+    rows = _analytics_query(
+        "SELECT * FROM analytics_daily WHERE day >= ? ORDER BY day ASC",
+        (start_day,),
+    )
+    by_day = {r["day"]: r for r in rows}
+
+    series: List[Dict[str, Any]] = []
+    totals = {
+        "page_views": 0,
+        "unique_visitors": 0,
+        "apply_clicks": 0,
+        "resume_downloads": 0,
+        "mobile_views": 0,
+        "desktop_views": 0,
+        "google_views": 0,
+        "social_views": 0,
+        "direct_views": 0,
+        "other_views": 0,
+    }
+
+    for offset in range(safe_days - 1, -1, -1):
+        d = today - timedelta(days=offset)
+        ds = d.strftime("%Y-%m-%d")
+        rec = by_day.get(ds, {})
+        item = {
+            "day": ds,
+            "label": d.strftime("%d %b"),
+            "page_views": int(rec.get("page_views") or 0),
+            "unique_visitors": int(rec.get("unique_visitors") or 0),
+            "apply_clicks": int(rec.get("apply_clicks") or 0),
+            "resume_downloads": int(rec.get("resume_downloads") or 0),
+        }
+        series.append(item)
+        for k in totals:
+            totals[k] += int(rec.get(k) or 0)
+
+    max_views = max([x["page_views"] for x in series] + [1])
+    for item in series:
+        item["bar_pct"] = round((item["page_views"] / max_views) * 100) if item["page_views"] else 2
+
+    today_rec = by_day.get(today_str, {})
+    pv = totals["page_views"]
+    dev_total = max(1, totals["mobile_views"] + totals["desktop_views"])
+    ref_total = max(1, totals["google_views"] + totals["social_views"] + totals["direct_views"] + totals["other_views"])
+
+    summary = {
+        "total_views": pv,
+        "today_views": int(today_rec.get("page_views") or 0),
+        "unique_visitors": totals["unique_visitors"],
+        "today_visitors": int(today_rec.get("unique_visitors") or 0),
+        "apply_clicks": totals["apply_clicks"],
+        "resume_downloads": totals["resume_downloads"],
+        "ctr_pct": round((totals["apply_clicks"] / pv) * 100, 1) if pv else 0.0,
+        "mobile_views": totals["mobile_views"],
+        "desktop_views": totals["desktop_views"],
+        "mobile_pct": round((totals["mobile_views"] / dev_total) * 100) if totals["mobile_views"] else 0,
+        "desktop_pct": round((totals["desktop_views"] / dev_total) * 100) if totals["desktop_views"] else 0,
+    }
+
+    referrers = {
+        "google": totals["google_views"],
+        "social": totals["social_views"],
+        "direct": totals["direct_views"],
+        "other": totals["other_views"],
+        "google_pct": round((totals["google_views"] / ref_total) * 100) if totals["google_views"] else 0,
+        "social_pct": round((totals["social_views"] / ref_total) * 100) if totals["social_views"] else 0,
+        "direct_pct": round((totals["direct_views"] / ref_total) * 100) if totals["direct_views"] else 0,
+        "other_pct": round((totals["other_views"] / ref_total) * 100) if totals["other_views"] else 0,
+    }
+
+    is_super = admin.get("role") == "super_admin"
+    can_view_all = is_super or admin.get("can_view_all_jobs") == 1
+
+    top_pages = _analytics_query(
+        "SELECT path, label, views, last_viewed_at FROM analytics_page_stats ORDER BY views DESC LIMIT 10"
+    ) if is_super else []
+
+    raw_top_jobs = _analytics_query(
+        """
+        SELECT j.id, j.slug, j.title, j.company, j.category,
+               COALESCE(a.detail_views, 0) AS detail_views,
+               COALESCE(a.apply_clicks, 0) AS apply_clicks,
+               a.last_event_at
+        FROM analytics_job_stats a
+        INNER JOIN jobs j ON j.id = a.job_id
+        ORDER BY (a.apply_clicks * 3 + a.detail_views) DESC, a.detail_views DESC
+        LIMIT 30
+        """
+    )
+    if not can_view_all:
+        owner_rows = _analytics_query("SELECT job_id, owner_username FROM job_owners")
+        owner_map = {int(r["job_id"]): r["owner_username"] for r in owner_rows}
+        uname = (admin.get("username") or "").lower()
+        raw_top_jobs = [r for r in raw_top_jobs if owner_map.get(int(r["id"]), "").lower() == uname]
+
+    top_jobs = []
+    for r in raw_top_jobs[:15]:
+        dv = int(r.get("detail_views") or 0)
+        ac = int(r.get("apply_clicks") or 0)
+        r["ctr_pct"] = round((ac / max(1, dv)) * 100, 1) if (dv or ac) else 0.0
+        top_jobs.append(r)
+
+    return {
+        "days": safe_days,
+        "summary": summary,
+        "referrers": referrers,
+        "daily_series": series,
+        "top_pages": top_pages,
+        "top_jobs": top_jobs,
+    }
+
+
+def export_analytics_csv(admin: Dict[str, Any], days: int = 30) -> str:
+    """Export Analytics Daily & Job Performance report as CSV."""
+    report = get_analytics_report(admin, days=days)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["Section", "Date / Slug", "Metric / Title", "Page Views / Detail Views", "Unique Visitors / Apply Clicks", "Conversion / Notes"])
+    for d in report["daily_series"]:
+        writer.writerow(["Daily Traffic", d["day"], d["label"], d["page_views"], d["unique_visitors"], f"Apply Clicks: {d['apply_clicks']} | Resumes: {d['resume_downloads']}"])
+    for j in report["top_jobs"]:
+        writer.writerow(["Job Performance", j["slug"], f"{j['title']} ({j['company']})", j["detail_views"], j["apply_clicks"], f"CTR: {j['ctr_pct']}%"])
+    return out.getvalue()
 
 

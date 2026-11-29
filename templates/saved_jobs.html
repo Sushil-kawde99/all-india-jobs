@@ -56,7 +56,7 @@
                     <a href="/jobs/${j.slug}" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-surface text-navy hover:bg-slate-200 transition-colors">View Details</a>
                     ${(j.last_date && j.last_date < new Date().toISOString().slice(0, 10))
                         ? `<button type="button" class="apply-expired-btn px-3.5 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300 cursor-not-allowed" data-title="${(j.title || '').replace(/"/g, '&quot;')}" data-lastdate="${j.last_date}">Expired (${j.last_date})</button>`
-                        : `<a href="${j.apply_url || '#'}" target="_blank" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-teal text-white hover:bg-teal-hover transition-colors">Apply</a>`
+                        : `<a href="${j.apply_url || '#'}" target="_blank" data-track-apply="${j.id || ''}" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-teal text-white hover:bg-teal-hover transition-colors">Apply</a>`
                     }
                 </div>
             </div>

@@ -15,4 +15,5 @@ ADMIN_CONTACT_PHONE = os.getenv("ADMIN_CONTACT_PHONE", "")
 SECRET_KEY = os.getenv("SECRET_KEY", "jobdisha_fastapi_secure_secret_key_change_in_production_32chars")
 SITE_URL = os.getenv("SITE_URL", "http://localhost:8000")
 GOOGLE_SITE_VERIFICATION = os.getenv("GOOGLE_SITE_VERIFICATION", "").strip()
+GA_MEASUREMENT_ID = os.getenv("GA_MEASUREMENT_ID", "").strip()
 

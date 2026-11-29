@@ -30,6 +30,15 @@
     {% if GOOGLE_SITE_VERIFICATION %}
     <meta name="google-site-verification" content="{{ GOOGLE_SITE_VERIFICATION }}">
     {% endif %}
+    {% if GA_MEASUREMENT_ID and not request.url.path.startswith('/admin') %}
+    <script async src="https://www.googletagmanager.com/gtag/js?id={{ GA_MEASUREMENT_ID }}"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){dataLayer.push(arguments);}
+        gtag('js', new Date());
+        gtag('config', '{{ GA_MEASUREMENT_ID }}');
+    </script>
+    {% endif %}
     {% include "partials/favicon_head.html" %}
     
     <!-- Tailwind CSS CDN with Custom Theme Config -->
@@ -263,6 +272,35 @@
         updateSavedCount();
         window.addEventListener('storage', updateSavedCount);
         window.addEventListener('jobdisha:saved_updated', updateSavedCount);
+
+        // Built-in Portal Event Tracker (Apply Clicks & Resume PDF Downloads)
+        window.jdTrackEvent = function(eventType, jobId) {
+            try {
+                const payload = JSON.stringify({
+                    event_type: eventType,
+                    job_id: jobId ? Number(jobId) : null
+                });
+                if (navigator.sendBeacon) {
+                    const blob = new Blob([payload], { type: 'application/json' });
+                    navigator.sendBeacon('/api/analytics/event', blob);
+                } else {
+                    fetch('/api/analytics/event', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: payload,
+                        keepalive: true
+                    }).catch(() => {});
+                }
+            } catch (e) {}
+        };
+
+        document.addEventListener('click', (ev) => {
+            const link = ev.target.closest('a[data-track-apply]');
+            if (link) {
+                const jid = link.getAttribute('data-track-apply');
+                window.jdTrackEvent('apply_click', jid);
+            }
+        });
     </script>
     {% include "partials/popups.html" %}
 </body>

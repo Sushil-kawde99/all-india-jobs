@@ -333,6 +333,66 @@ def test_multi_admin_isolation_and_contact():
             db.delete_admin_user(created_admin_id)
     print("✅ Multi-Admin RBAC, Company Job Isolation, Toggles & Ownership Guard test passed!")
 
+def test_built_in_analytics_and_admin_report():
+    import config
+    import db
+
+    login_post = client.post(
+        "/admin/login",
+        data={"username": config.ADMIN_USERNAME, "password": config.ADMIN_PASSWORD},
+        follow_redirects=False
+    )
+    su_cookie = login_post.cookies.get(auth.COOKIE_NAME)
+    assert su_cookie is not None
+    su_admin = auth.get_session_admin(su_cookie)
+
+    before = db.get_analytics_report(su_admin, days=7)
+    before_views = before["summary"]["total_views"]
+    before_apply = before["summary"]["apply_clicks"]
+    before_resumes = before["summary"]["resume_downloads"]
+
+    # 1. UptimeRobot bot must NOT increment analytics views
+    bot_res = client.get("/jobs", headers={"User-Agent": "UptimeRobot/2.0"})
+    assert bot_res.status_code == 200
+    after_bot = db.get_analytics_report(su_admin, days=7)
+    assert after_bot["summary"]["total_views"] == before_views
+
+    # 2. Simulate Mobile visitor from Google Search viewing Job Detail + Apply Click + Resume PDF Download
+    mobile_headers = {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Mobile Safari/537.36",
+        "Referer": "https://www.google.com/search?q=tcs+jobs",
+    }
+    r_job = client.get("/jobs/tcs-software-engineer-bengaluru-2026", headers=mobile_headers)
+    assert r_job.status_code == 200
+    assert "data-track-apply" in r_job.text
+
+    ev1 = client.post("/api/analytics/event", json={"event_type": "apply_click", "job_id": 1}, headers=mobile_headers)
+    assert ev1.status_code == 200 and ev1.json()["ok"] is True
+
+    ev2 = client.post("/api/analytics/event", json={"event_type": "resume_download"}, headers=mobile_headers)
+    assert ev2.status_code == 200 and ev2.json()["ok"] is True
+
+    after = db.get_analytics_report(su_admin, days=7)
+    assert after["summary"]["total_views"] >= before_views + 1
+    assert after["summary"]["apply_clicks"] >= before_apply + 1
+    assert after["summary"]["resume_downloads"] >= before_resumes + 1
+    assert after["referrers"]["google"] >= before["referrers"]["google"] + 1
+    assert after["summary"]["mobile_views"] >= before["summary"]["mobile_views"] + 1
+
+    # 3. Verify Admin Analytics Report UI tab + CSV Export
+    for days_opt in (1, 7, 30):
+        rep_page = client.get(f"/admin?tab=analytics&days={days_opt}", cookies={auth.COOKIE_NAME: su_cookie})
+        assert rep_page.status_code == 200
+        assert "Portal Traffic &amp; Conversion Analytics" in rep_page.text
+        assert "Most Popular Vacancies" in rep_page.text
+        assert "Tata Consultancy Services" in rep_page.text
+
+    csv_rep = client.get("/admin/analytics/export-csv?days=7", cookies={auth.COOKIE_NAME: su_cookie})
+    assert csv_rep.status_code == 200
+    assert "Daily Traffic" in csv_rep.text
+    assert "Job Performance" in csv_rep.text
+    print("✅ Built-In Turso Analytics Tracking, Bot Guard, Apply Clicks, Resume Events & Admin Report test passed!")
+
 if __name__ == "__main__":
     print("Running all verification tests...")
     test_homepage()
@@ -349,4 +409,5 @@ if __name__ == "__main__":
     test_expiry_grace_and_popups()
     test_branding_and_favicon()
     test_multi_admin_isolation_and_contact()
-    print("\n🎉 ALL 14 TESTS PASSED PERFECTLY AGAINST TURSO CLOUD!")
+    test_built_in_analytics_and_admin_report()
+    print("\n🎉 ALL 15 TESTS PASSED PERFECTLY AGAINST TURSO CLOUD!")

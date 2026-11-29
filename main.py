@@ -1,7 +1,8 @@
 import os
 from contextlib import asynccontextmanager
 from typing import Optional
-from fastapi import FastAPI, Request, Form, UploadFile, File, Depends, Response
+from fastapi import FastAPI, Request, Form, UploadFile, File, Depends, Response, BackgroundTasks
+from pydantic import BaseModel
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -28,6 +29,7 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
 templates.env.auto_reload = True
 templates.env.globals["GOOGLE_SITE_VERIFICATION"] = config.GOOGLE_SITE_VERIFICATION
+templates.env.globals["GA_MEASUREMENT_ID"] = config.GA_MEASUREMENT_ID
 if os.path.exists(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -44,6 +46,38 @@ def get_client_ip(request: Request) -> str:
     if fwd:
         return fwd.split(",")[0].strip()
     return request.client.host if request.client else "local"
+
+BOT_UA_MARKERS = (
+    "uptimerobot", "googlebot", "bingbot", "slurp", "duckduckbot",
+    "baiduspider", "yandexbot", "semrushbot", "ahrefsbot", "curl/", "wget/",
+)
+
+def is_trackable_visitor(request: Request) -> bool:
+    ua = (request.headers.get("user-agent") or "").lower()
+    return not any(marker in ua for marker in BOT_UA_MARKERS)
+
+def track_public_view(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    path: str,
+    label: str,
+    job_id: Optional[int] = None,
+) -> None:
+    if is_trackable_visitor(request):
+        background_tasks.add_task(
+            db.record_page_view,
+            path=path,
+            label=label,
+            client_ip=get_client_ip(request),
+            user_agent=request.headers.get("user-agent", ""),
+            referer=request.headers.get("referer", ""),
+            site_host=request.headers.get("host", ""),
+            job_id=job_id,
+        )
+
+class AnalyticsEventPayload(BaseModel):
+    event_type: str
+    job_id: Optional[int] = None
 
 @app.middleware("http")
 async def prevent_stale_html_cache(request: Request, call_next):
@@ -64,7 +98,8 @@ def is_super_admin(admin: Optional[dict]) -> bool:
 # ==========================================
 
 @app.get("/", response_class=HTMLResponse)
-async def home(request: Request):
+async def home(request: Request, background_tasks: BackgroundTasks):
+    track_public_view(request, background_tasks, "/", "Homepage")
     stats = db.get_job_stats()
     latest_result = db.get_jobs(limit=6, is_active=1, sort="latest")
     return templates.TemplateResponse(
@@ -81,6 +116,7 @@ async def home(request: Request):
 @app.get("/jobs", response_class=HTMLResponse)
 async def jobs_list(
     request: Request,
+    background_tasks: BackgroundTasks,
     q: str = "",
     state: str = "",
     city: str = "",
@@ -94,6 +130,7 @@ async def jobs_list(
     per_page: int = 12
 ):
     from urllib.parse import urlencode
+    track_public_view(request, background_tasks, "/jobs", "Jobs Directory")
     per_page = per_page if per_page in (12, 24, 48, 50) else 12
     result = db.get_jobs(
         q=q,
@@ -132,10 +169,17 @@ async def jobs_list(
     )
 
 @app.get("/jobs/{slug}", response_class=HTMLResponse)
-async def job_detail(request: Request, slug: str):
+async def job_detail(request: Request, slug: str, background_tasks: BackgroundTasks):
     job = db.get_job_by_slug(slug)
     if not job:
         return RedirectResponse(url="/jobs?error=not-found", status_code=303)
+    track_public_view(
+        request,
+        background_tasks,
+        f"/jobs/{job['slug']}",
+        f"{job['title']} ({job['company']})",
+        job_id=int(job["id"]),
+    )
     return templates.TemplateResponse(
         request=request,
         name="job_detail.html",
@@ -145,7 +189,8 @@ async def job_detail(request: Request, slug: str):
     )
 
 @app.get("/resume-builder", response_class=HTMLResponse)
-async def resume_builder(request: Request):
+async def resume_builder(request: Request, background_tasks: BackgroundTasks):
+    track_public_view(request, background_tasks, "/resume-builder", "ATS Resume Builder")
     return templates.TemplateResponse(
         request=request,
         name="resume_builder.html",
@@ -153,7 +198,8 @@ async def resume_builder(request: Request):
     )
 
 @app.get("/tools", response_class=HTMLResponse)
-async def tools_hub(request: Request):
+async def tools_hub(request: Request, background_tasks: BackgroundTasks):
+    track_public_view(request, background_tasks, "/tools", "Career Tools Hub")
     return templates.TemplateResponse(
         request=request,
         name="tools.html",
@@ -162,7 +208,8 @@ async def tools_hub(request: Request):
 
 @app.get("/tools/in-hand-salary-calculator", response_class=HTMLResponse)
 @app.get("/salary-calculator", response_class=HTMLResponse)
-async def salary_calculator(request: Request):
+async def salary_calculator(request: Request, background_tasks: BackgroundTasks):
+    track_public_view(request, background_tasks, "/salary-calculator", "In-Hand Salary Calculator")
     return templates.TemplateResponse(
         request=request,
         name="salary_calculator.html",
@@ -171,7 +218,8 @@ async def salary_calculator(request: Request):
 
 @app.get("/tools/career-checklist", response_class=HTMLResponse)
 @app.get("/career-checklist", response_class=HTMLResponse)
-async def career_checklist(request: Request):
+async def career_checklist(request: Request, background_tasks: BackgroundTasks):
+    track_public_view(request, background_tasks, "/career-checklist", "Career Readiness Checklist")
     return templates.TemplateResponse(
         request=request,
         name="career_checklist.html",
@@ -179,12 +227,25 @@ async def career_checklist(request: Request):
     )
 
 @app.get("/saved-jobs", response_class=HTMLResponse)
-async def saved_jobs(request: Request):
+async def saved_jobs(request: Request, background_tasks: BackgroundTasks):
+    track_public_view(request, background_tasks, "/saved-jobs", "Saved Jobs")
     return templates.TemplateResponse(
         request=request,
         name="saved_jobs.html",
         context={}
     )
+
+@app.post("/api/analytics/event")
+async def track_analytics_event(
+    payload: AnalyticsEventPayload,
+    request: Request,
+    background_tasks: BackgroundTasks,
+):
+    if payload.event_type not in {"apply_click", "resume_download"}:
+        return {"ok": False}
+    if is_trackable_visitor(request):
+        background_tasks.add_task(db.record_analytics_event, payload.event_type, payload.job_id)
+    return {"ok": True}
 
 # ==========================================
 # ADMIN AUTH & DASHBOARD
@@ -239,7 +300,7 @@ async def admin_logout():
     return response
 
 @app.get("/admin", response_class=HTMLResponse)
-async def admin_dashboard(request: Request, tab: str = "all"):
+async def admin_dashboard(request: Request, tab: str = "all", days: int = 7):
     admin = get_current_admin(request)
     if not admin:
         return RedirectResponse(url="/admin/login", status_code=303)
@@ -249,6 +310,7 @@ async def admin_dashboard(request: Request, tab: str = "all"):
         tab = "all"
 
     scoped = db.get_admin_scoped_data(admin, tab=tab)
+    analytics = db.get_analytics_report(admin, days=days)
     is_turso = db.is_turso_connected()
     admin_users = db.get_admin_users() if super_admin else []
     contact = db.get_portal_contact() if super_admin else None
@@ -264,11 +326,26 @@ async def admin_dashboard(request: Request, tab: str = "all"):
             "stats": scoped["stats"],
             "jobs": scoped["jobs"],
             "archived_jobs": scoped["archived_jobs"],
+            "analytics": analytics,
+            "analytics_days": analytics["days"],
+            "ga_measurement_id": config.GA_MEASUREMENT_ID,
             "active_tab": tab,
             "grace_days": db.EXPIRED_GRACE_DAYS,
             "is_turso": is_turso,
             "request": request,
         }
+    )
+
+@app.get("/admin/analytics/export-csv")
+async def admin_export_analytics_csv(request: Request, days: int = 30):
+    admin = get_current_admin(request)
+    if not admin:
+        return RedirectResponse(url="/admin/login", status_code=303)
+    csv_data = db.export_analytics_csv(admin, days=days)
+    return Response(
+        content=csv_data,
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=jobdisha_analytics_{days}d.csv"}
     )
 
 @app.post("/admin/settings/contact")
